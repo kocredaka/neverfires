@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neverfires"
+version = "1.0.0"
+description = "A cron schedule auditor that proves when a schedule actually fires: DST gaps, overlaps, leap years and expressions that never run."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "xuner" }]
+keywords = ["cron", "schedule", "dst", "audit", "timezone"]
+dependencies = []
+
+[project.scripts]
+neverfires = "neverfires.cli:main"
+
+[tool.setuptools]
+packages = ["neverfires"]
