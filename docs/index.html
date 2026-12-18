@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeverFires — cron schedule auditor</title>
+<meta name="description" content="Prove when a cron schedule actually fires: DST gaps, overlaps, leap years and expressions that never run.">
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+         max-width: 860px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin-bottom: .2rem; }
+  .sub { opacity: .75; margin-top: 0; }
+  label { display: block; font-size: .85rem; margin-top: .8rem; opacity: .85; }
+  input, select, button { font: inherit; padding: .45rem .6rem; margin-top: .2rem;
+    border: 1px solid #8886; border-radius: 6px; background: transparent; color: inherit; }
+  input[type=text] { width: 100%; box-sizing: border-box; }
+  .row { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .row > div { flex: 1 1 180px; }
+  .row input, .row select { width: 100%; box-sizing: border-box; }
+  button { cursor: pointer; margin-top: 1rem; font-weight: 700; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .presets button { font-weight: 400; margin: .3rem .3rem 0 0; font-size: .85rem; }
+  pre { border: 1px solid #8886; border-radius: 8px; padding: 1rem;
+        overflow-x: auto; white-space: pre-wrap; min-height: 6rem; }
+  footer { opacity: .7; font-size: .85rem; margin-top: 2rem; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<h1>NeverFires</h1>
+<p class="sub">A cron schedule auditor: prove when a schedule actually fires —
+including DST gaps, fall-back overlaps, leap years, and expressions that
+never run at all. This page runs the
+<a href="https://github.com/kocredaka/neverfires">exact Python package from the
+repository</a> in your browser (Pyodide); there is no second implementation.</p>
+
+<div class="presets" id="presets"></div>
+
+<label for="expr">Cron expression</label>
+<input type="text" id="expr" value="30 2 * * *" spellcheck="false">
+<div class="row">
+  <div>
+    <label for="tz">Time zone (IANA)</label>
+    <input type="text" id="tz" value="America/New_York" spellcheck="false">
+  </div>
+  <div>
+    <label for="from">From (ISO, naive = in zone)</label>
+    <input type="text" id="from" value="2026-01-01T00:00:00" spellcheck="false">
+  </div>
+  <div>
+    <label for="days">Audit horizon (days)</label>
+    <input type="text" id="days" value="366" inputmode="numeric">
+  </div>
+  <div>
+    <label for="ambiguous">Ambiguous wall times</label>
+    <select id="ambiguous">
+      <option value="first">first occurrence</option>
+      <option value="second">second occurrence</option>
+      <option value="both">both</option>
+    </select>
+  </div>
+</div>
+<button id="run" disabled>Loading Python…</button>
+<pre id="out">Loading the neverfires package from GitHub…</pre>
+
+<footer>Code Olympics Winter Championship 2026 · Precision lane ·
+<a href="https://github.com/kocredaka/neverfires">source + 95 tests</a></footer>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+const PRESETS = [
+  ["Vanishes at spring-forward", "30 2 * * *", "America/New_York"],
+  ["Runs twice at fall-back", "30 1 * * *", "America/New_York"],
+  ["Never fires (31 April)", "0 0 31 4 *", "UTC"],
+  ["Not Friday the 13th", "0 0 13 * FRI", "UTC"],
+  ["Last weekday payroll", "0 9 LW * *", "Europe/London"],
+  ["Leap day", "0 0 29 2 *", "UTC"],
+];
+const $ = id => document.getElementById(id);
+for (const [label, expr, tz] of PRESETS) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => { $("expr").value = expr; $("tz").value = tz; run(); };
+  $("presets").appendChild(b);
+}
+
+let pyodide = null;
+async function boot() {
+  pyodide = await loadPyodide();
+  await pyodide.loadPackage("tzdata");
+  const base = "https://raw.githubusercontent.com/kocredaka/neverfires/main/neverfires/";
+  pyodide.FS.mkdirTree("/app/neverfires");
+  for (const name of ["__init__.py", "__main__.py", "parser.py", "engine.py",
+                      "explain.py", "cli.py"]) {
+    const res = await fetch(base + name);
+    if (!res.ok) throw new Error("could not fetch " + name + " (" + res.status + ")");
+    pyodide.FS.writeFile("/app/neverfires/" + name, await res.text());
+  }
+  pyodide.runPython("import sys; sys.path.insert(0, '/app')");
+  $("run").disabled = false;
+  $("run").textContent = "Audit this schedule";
+  run();
+}
+
+function run() {
+  if (!pyodide) return;
+  const args = {
+    expr: $("expr").value, tz: $("tz").value, from: $("from").value,
+    days: $("days").value, ambiguous: $("ambiguous").value,
+  };
+  pyodide.globals.set("args_json", JSON.stringify(args));
+  try {
+    $("out").textContent = pyodide.runPython(`
+import io, json
+from contextlib import redirect_stdout, redirect_stderr
+from neverfires.cli import main
+a = json.loads(args_json)
+buf_out, buf_err = io.StringIO(), io.StringIO()
+with redirect_stdout(buf_out), redirect_stderr(buf_err):
+    code = main(["audit", a["expr"], "--tz", a["tz"], "--from", a["from"],
+                 "--days", a["days"], "--ambiguous", a["ambiguous"]])
+    code_next = main(["next", a["expr"], "--tz", a["tz"], "--from", a["from"],
+                      "--count", "5", "--ambiguous", a["ambiguous"]])
+text = buf_out.getvalue()
+if buf_err.getvalue():
+    text += "\\n" + buf_err.getvalue()
+text.strip() or "(no output)"
+`);
+  } catch (e) {
+    $("out").textContent = "Error: " + e.message;
+  }
+}
+$("run").onclick = run;
+boot().catch(e => { $("out").textContent =
+  "Could not load the demo (" + e.message + "). " +
+  "The CLI needs no network: git clone the repo and run " +
+  "python3 -m neverfires audit '30 2 * * *' --tz America/New_York"; });
+</script>
+</body>
+</html>
